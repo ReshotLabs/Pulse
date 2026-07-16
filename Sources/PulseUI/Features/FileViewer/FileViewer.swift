@@ -31,6 +31,8 @@ struct FileViewer: View {
             ScrollView {
                 ImageViewer(viewModel: viewModel)
             }
+        case .json(let viewModel):
+            JSONBrowserView(viewModel: viewModel)
 #if os(iOS) || os(visionOS)
         case .pdf(let document):
             PDFKitRepresentedView(document: document)
