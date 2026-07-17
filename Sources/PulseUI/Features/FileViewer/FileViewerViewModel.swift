@@ -27,6 +27,7 @@ final class FileViewerViewModel: ObservableObject {
 
     enum Contents {
         case image(ImagePreviewViewModel)
+        case json(JSONBrowserViewModel)
         case other(RichTextViewModel)
 #if os(iOS) || os(macOS) || os(visionOS)
         case pdf(PDFDocument)
@@ -38,6 +39,15 @@ final class FileViewerViewModel: ObservableObject {
             return .image(ImagePreviewViewModel(image: image, data: data, context: context))
         } else if contentType?.isPDF ?? false, let pdf = makePDF(data: data) {
             return pdf
+        } else if let json = try? JSONSerialization.jsonObject(with: data) {
+            let error = context.error
+            let contentType = contentType
+            return .json(JSONBrowserViewModel(json: json, error: error) {
+                RichTextViewModel(
+                    string: TextRenderer().render(json: json, error: error),
+                    contentType: contentType
+                )
+            })
         } else {
             let string = TextRenderer().render(data, contentType: contentType, error: context.error)
             return .other(RichTextViewModel(string: string, contentType: contentType))
