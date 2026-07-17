@@ -42,7 +42,7 @@ final class FileViewerViewModel: ObservableObject {
         } else if let json = try? JSONSerialization.jsonObject(with: data) {
             let error = context.error
             let contentType = contentType
-            return .json(JSONBrowserViewModel(json: json, error: error) {
+            return .json(JSONBrowserViewModel(json: json, byteCount: data.count, error: error) {
                 RichTextViewModel(
                     string: TextRenderer().render(json: json, error: error),
                     contentType: contentType

@@ -12,12 +12,17 @@ struct JSONBrowserView: View {
     }
 
     @ObservedObject var viewModel: JSONBrowserViewModel
-    @State private var mode: Mode = .tree
+    @State private var mode: Mode
     @State private var rawViewModel: RichTextViewModel?
     @State private var selectedDiagnostic: JSONDecodingDiagnostic?
 #if os(iOS) || os(visionOS)
     @State private var shareItems: ShareItems?
 #endif
+
+    init(viewModel: JSONBrowserViewModel) {
+        self.viewModel = viewModel
+        self._mode = State(initialValue: viewModel.prefersRaw ? .raw : .tree)
+    }
 
     var body: some View {
         Group {
@@ -38,6 +43,7 @@ struct JSONBrowserView: View {
                     }
                 }
                 .listStyle(.plain)
+                .environment(\.defaultMinListRowHeight, 24)
             case .raw:
                 if let rawViewModel {
 #if os(iOS) || os(visionOS)
@@ -75,6 +81,12 @@ struct JSONBrowserView: View {
 #if os(iOS) || os(visionOS)
             ToolbarItem(placement: .automatic) {
                 Menu {
+                    if let diagnostic = viewModel.decodingDiagnostic {
+                        Button("Copy Debugging Prompt", systemImage: "doc.on.doc") {
+                            UXPasteboard.general.string = diagnostic.debuggingPrompt
+                        }
+                        Divider()
+                    }
                     AttributedStringShareMenu(shareItems: $shareItems) {
                         (rawViewModel ?? viewModel.makeRawContents()).textStorage
                     }
@@ -101,7 +113,7 @@ private struct JSONBrowserRow: View {
     let showDecodingError: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             Group {
                 if row.kind.isContainer {
                     Button(action: toggle) {
@@ -125,21 +137,24 @@ private struct JSONBrowserRow: View {
                 .accessibilityLabel("Show decoding error")
             }
         }
-        .font(.system(.callout, design: .monospaced))
-        .listRowInsets(.init(top: 5, leading: 12, bottom: 5, trailing: 12))
+        .font(.system(.footnote, design: .monospaced))
+        .listRowInsets(.init(top: 1, leading: 10, bottom: 1, trailing: 10))
         .listRowBackground(row.decodingDiagnostic == nil ? Color.clear : Color.secondaryFill.opacity(0.55))
     }
 
     private var contents: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
             Image(systemName: row.isExpanded ? "chevron.down" : "chevron.right")
                 .font(.caption2.weight(.semibold))
-                .frame(width: 10)
+                .frame(width: 8)
                 .opacity(row.kind.isContainer ? 1 : 0)
             value
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            metadata
         }
-        .padding(.leading, min(CGFloat(row.depth) * 16, 160))
+        .padding(.leading, min(CGFloat(row.depth) * 12, 120))
         .contentShape(.rect)
     }
 
@@ -149,12 +164,14 @@ private struct JSONBrowserRow: View {
                 .foregroundStyle(Color(UXColor.label))
         } ?? Text("")
         switch row.kind {
-        case .object(let count):
-            return name + Text("{ \(count) \(count == 1 ? "key" : "keys") }")
-                .foregroundStyle(Color(JSONColors.punctuation))
-        case .array(let count):
-            return name + Text("[ \(count) \(count == 1 ? "item" : "items") ]")
-                .foregroundStyle(Color(JSONColors.punctuation))
+        case .object:
+            if let identifier = row.identifierPreview {
+                return name + Text("id: ").foregroundStyle(Color(JSONColors.punctuation))
+                    + Text(identifier).foregroundStyle(Color(JSONColors.valueString))
+            }
+            return name + Text("{ }").foregroundStyle(Color(JSONColors.punctuation))
+        case .array:
+            return name + Text("[ ]").foregroundStyle(Color(JSONColors.punctuation))
         case .string(let string):
             return name + Text(Self.quoted(string)).foregroundStyle(Color(JSONColors.valueString))
         case .number(let number):
@@ -168,6 +185,30 @@ private struct JSONBrowserRow: View {
         case .missing:
             return name + Text("<missing>").foregroundStyle(.red)
         }
+    }
+
+    @ViewBuilder
+    private var metadata: some View {
+        switch row.kind {
+        case .object(let count):
+            countMetadata(count, systemImage: "key", unit: count == 1 ? "key" : "keys")
+        case .array(let count):
+            countMetadata(count, systemImage: "list.number", unit: count == 1 ? "item" : "items")
+        default:
+            EmptyView()
+        }
+    }
+
+    private func countMetadata(_ count: Int, systemImage: String, unit: String) -> some View {
+        HStack(spacing: 3) {
+            Text("\(count)")
+            Image(systemName: systemImage)
+        }
+        .font(.caption2.monospacedDigit())
+        .foregroundStyle(.secondary)
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(count) \(unit)")
     }
 
     private static func quoted(_ string: String) -> String {
@@ -258,7 +299,7 @@ private struct JSONDecodingDiagnosticView: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .sensoryFeedback(.success, trigger: isPromptCopied)
-                    Text("Copies the error and failing field only. Common secret-bearing fields are redacted.")
+                    Text("Copies the inferred model requirement, JSON context, and decoder error. Responses under 8 KB are included in full; common secret-bearing fields are redacted.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)

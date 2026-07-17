@@ -64,6 +64,30 @@ final class JSONBrowserViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.rows[251].name, "[249]")
     }
 
+    func testObjectRowsIncludeTruncatedIdentifierPreview() {
+        let viewModel = makeViewModel(json: [
+            "items": [[
+                "id": "1234567890abcdefghijklmnopqrstuvwxyz",
+                "name": "Pulse"
+            ]]
+        ])
+
+        viewModel.toggle(.init(components: [.key("items")]))
+
+        XCTAssertEqual(viewModel.rows[2].identifierPreview, "1234567890abc...opqrstuvwxyz")
+    }
+
+    func testObjectRowsIncludeNumericIdentifierPreview() {
+        let viewModel = makeViewModel(json: ["item": ["id": 42]])
+
+        XCTAssertEqual(viewModel.rows[1].identifierPreview, "42")
+    }
+
+    func testPrefersRawForPayloadsUpTo64KiB() {
+        XCTAssertTrue(makeViewModel(json: [:], byteCount: 64 * 1024).prefersRaw)
+        XCTAssertFalse(makeViewModel(json: [:], byteCount: 64 * 1024 + 1).prefersRaw)
+    }
+
     func testTypeMismatchDiagnosticExplainsExpectedAndReceivedValues() {
         let context = NetworkLogger.DecodingError.Context(
             codingPath: [.string("items"), .int(0), .string("name")],
@@ -78,9 +102,33 @@ final class JSONBrowserViewModelTests: XCTestCase {
         XCTAssertEqual(diagnostic.path, "$.items[0].name")
         XCTAssertEqual(diagnostic.expected, "String")
         XCTAssertEqual(diagnostic.received, "Number: 42")
-        XCTAssertTrue(diagnostic.debuggingPrompt.contains("\"name\" : 42"))
+        XCTAssertTrue(diagnostic.debuggingPrompt.contains("\"name\":42"))
         XCTAssertFalse(diagnostic.debuggingPrompt.contains("secret"))
-        XCTAssertTrue(diagnostic.debuggingPrompt.contains("complete Swift model definition was not captured"))
+        XCTAssertTrue(diagnostic.debuggingPrompt.contains("## Relevant Swift Model"))
+        XCTAssertTrue(diagnostic.debuggingPrompt.contains("let `name`: String"))
+        XCTAssertTrue(diagnostic.debuggingPrompt.contains("## JSON Response"))
+        XCTAssertTrue(diagnostic.debuggingPrompt.contains("## Decoding Error"))
+    }
+
+    func testPromptIncludesCompleteRedactedJSONOnlyWhenUnder8KiB() {
+        let context = NetworkLogger.DecodingError.Context(
+            codingPath: [.string("name")],
+            debugDescription: "Expected a string"
+        )
+        let error = NetworkLogger.DecodingError.typeMismatch(type: "String", context: context)
+        let json = ["name": 42, "sibling": "included", "accessToken": "secret"] as [String: Any]
+
+        let small = JSONDecodingDiagnostic(error: error, json: json, byteCount: 8 * 1024 - 1)
+        let large = JSONDecodingDiagnostic(error: error, json: json, byteCount: 8 * 1024)
+
+        XCTAssertTrue(small.receivedFragmentIsComplete)
+        XCTAssertTrue(small.debuggingPrompt.contains("Complete response"))
+        XCTAssertTrue(small.debuggingPrompt.contains("\"sibling\":\"included\""))
+        XCTAssertTrue(small.debuggingPrompt.contains("\"accessToken\":\"<redacted>\""))
+        XCTAssertFalse(small.debuggingPrompt.contains("secret"))
+        XCTAssertFalse(large.receivedFragmentIsComplete)
+        XCTAssertTrue(large.debuggingPrompt.contains("Focused fragment"))
+        XCTAssertFalse(large.debuggingPrompt.contains("sibling"))
     }
 
     func testPromptRedactsSensitiveFailingValueAndEnforcesSizeLimit() {
@@ -95,7 +143,7 @@ final class JSONBrowserViewModelTests: XCTestCase {
 
         XCTAssertTrue(diagnostic.debuggingPrompt.contains("<redacted>"))
         XCTAssertFalse(diagnostic.debuggingPrompt.contains("top-secret-value"))
-        XCTAssertLessThanOrEqual(diagnostic.debuggingPrompt.unicodeScalars.count, 12_003)
+        XCTAssertLessThanOrEqual(diagnostic.debuggingPrompt.unicodeScalars.count, 16_003)
     }
 
     func testPromptRedactsCamelCaseSensitiveAncestorAndTechnicalDetails() {
@@ -144,9 +192,10 @@ final class JSONBrowserViewModelTests: XCTestCase {
 
     private func makeViewModel(
         json: Any,
+        byteCount: Int = 0,
         error: NetworkLogger.DecodingError? = nil
     ) -> JSONBrowserViewModel {
-        JSONBrowserViewModel(json: json, error: error) {
+        JSONBrowserViewModel(json: json, byteCount: byteCount, error: error) {
             RichTextViewModel(string: NSAttributedString(), contentType: nil)
         }
     }

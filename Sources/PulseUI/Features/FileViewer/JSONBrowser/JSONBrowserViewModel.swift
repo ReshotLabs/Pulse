@@ -46,12 +46,14 @@ final class JSONBrowserViewModel: ObservableObject {
         let name: String?
         let isArrayElement: Bool
         let kind: Kind
+        let identifierPreview: String?
         let isExpanded: Bool
         let decodingDiagnostic: JSONDecodingDiagnostic?
     }
 
     @Published private(set) var rows: [Row] = []
     let decodingDiagnostic: JSONDecodingDiagnostic?
+    let prefersRaw: Bool
 
     private let json: Any
     private let error: NetworkLogger.DecodingError?
@@ -60,16 +62,20 @@ final class JSONBrowserViewModel: ObservableObject {
     private var objectKeys: [Path: [String]] = [:]
 
     private static let groupSize = 250
+    static let rawModeMaximumByteCount = 64 * 1024
+    private static let identifierPreviewMaximumLength = 28
 
     init(
         json: Any,
+        byteCount: Int,
         error: NetworkLogger.DecodingError? = nil,
         makeRawViewModel: @escaping () -> RichTextViewModel
     ) {
         self.json = json
         self.error = error
         self.makeRawViewModel = makeRawViewModel
-        self.decodingDiagnostic = error.map { JSONDecodingDiagnostic(error: $0, json: json) }
+        self.decodingDiagnostic = error.map { JSONDecodingDiagnostic(error: $0, json: json, byteCount: byteCount) }
+        self.prefersRaw = byteCount <= Self.rawModeMaximumByteCount
         expandErrorPath()
         updateRows()
     }
@@ -142,6 +148,7 @@ final class JSONBrowserViewModel: ObservableObject {
             name: name,
             isArrayElement: isArrayElement,
             kind: kind,
+            identifierPreview: (value as? [String: Any]).flatMap(Self.identifierPreview),
             isExpanded: isExpanded,
             decodingDiagnostic: hasDecodingError ? decodingDiagnostic : nil
         ))
@@ -234,6 +241,7 @@ final class JSONBrowserViewModel: ObservableObject {
             name: nil,
             isArrayElement: false,
             kind: .group("\(label) \(start)-\(end - 1)"),
+            identifierPreview: nil,
             isExpanded: isExpanded,
             decodingDiagnostic: nil
         ))
@@ -253,6 +261,7 @@ final class JSONBrowserViewModel: ObservableObject {
             name: name,
             isArrayElement: key.isIndex,
             kind: .missing,
+            identifierPreview: nil,
             isExpanded: false,
             decodingDiagnostic: diagnostic
         ))
@@ -299,6 +308,23 @@ final class JSONBrowserViewModel: ObservableObject {
             return .number(number.stringValue)
         }
         return .string(String(describing: value))
+    }
+
+    private static func identifierPreview(in object: [String: Any]) -> String? {
+        let identifier: String
+        if let value = object["id"] as? String {
+            identifier = value
+        } else if let value = object["id"] as? NSNumber,
+                  CFGetTypeID(value) != CFBooleanGetTypeID() {
+            identifier = value.stringValue
+        } else {
+            return nil
+        }
+        guard identifier.count > identifierPreviewMaximumLength else { return identifier }
+        let availableLength = identifierPreviewMaximumLength - 3
+        let prefixLength = (availableLength + 1) / 2
+        let suffixLength = availableLength - prefixLength
+        return "\(identifier.prefix(prefixLength))...\(identifier.suffix(suffixLength))"
     }
 
     private static func component(_ key: NetworkLogger.DecodingError.CodingKey) -> Path.Component {
